@@ -46,3 +46,9 @@ dist/
 
 # Neo4j data
 neo4j/dataii/
+
+# ChromaDB
+chromadb_data/
+log/
+logs/
+*.log

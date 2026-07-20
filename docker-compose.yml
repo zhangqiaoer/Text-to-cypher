@@ -1,0 +1,18 @@
+services:
+  app:
+    build: .
+    ports:
+      - "${PORT:-8000}:8000"
+    env_file:
+      - .env
+    environment:
+      SCHEMA_HINTS_PATH: data/input/schema_hints.json
+      CYPHER_EXAMPLES_PATH: data/input/cypher_examples.jsonl
+      RETRIEVER_BACKEND: chroma
+      CHROMADB_PATH: /app/chromadb_data
+      LOG_DIR: /app/log
+    volumes:
+      - ./data:/app/data:ro
+      - ./chromadb_data:/app/chromadb_data
+      - ./log:/app/log
+    restart: unless-stopped

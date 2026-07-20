@@ -1,0 +1,14 @@
+[project]
+name = "text-to-cypher"
+version = "0.2.0"
+requires-python = ">=3.12"
+dependencies = [
+    "chromadb==0.5.23",
+    "fastapi",
+    "langchain-core",
+    "langchain-openai",
+    "langchain-neo4j>=0.10.0",
+    "neo4j",
+    "python-dotenv",
+    "uvicorn",
+]

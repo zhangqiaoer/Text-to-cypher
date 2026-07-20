@@ -1,0 +1,63 @@
+{
+  "graph_scope": "地质灾害概念知识图谱，存储灾害分类、形成机理、环境条件、监测方法、防治措施等概念及其关系；当前不包含具体灾害事件、行政地点、发生时间或监测观测值。",
+  "label_model": {
+    "Concept": "业务概念公共标签；业务查询应优先叠加具体标签，不能把 Concept 当作具体灾害事件。",
+    "Module": "知识模块节点。",
+    "Hazard": "地质灾害类型，如滑坡、岩质滑坡、崩塌。",
+    "GeoEnvironment": "孕灾地质环境条件。",
+    "EarthMaterial": "岩体、土体、软弱夹层等岩土体类型。",
+    "HazardStructure": "滑坡体、滑动面等灾害体结构与部位。",
+    "Mechanism": "形成或失稳机理。",
+    "InfluenceFactor": "降雨、地震、人类工程活动等影响因素。",
+    "DeformationFeature": "裂缝、鼓胀等变形破坏特征。",
+    "MonitoringMethod": "监测方法。",
+    "WarningCriterion": "预警判据。",
+    "MitigationMeasure": "防治措施。",
+    "Assessment": "地质灾害评价。",
+    "AssessmentIndicator": "评价指标。",
+    "InvestigationMethod": "识别与调查方法。",
+    "SurveyTestMethod": "勘查测试方法。",
+    "ExposedElement": "承灾体。",
+    "DisasterConsequence": "灾害后果。",
+    "WeatherRiskWarning": "气象风险预警。",
+    "DefenseResponse": "防御响应与管理。"
+  },
+  "common_node_properties": {
+    "entity_id": "概念唯一编号；Concept 上有唯一约束。",
+    "name": "概念名称，是自然语言查询最常用的匹配字段。",
+    "definition": "概念定义。",
+    "parent_category": "源数据父类别文本；图遍历优先使用 属于 关系。",
+    "module": "所属知识模块名称。",
+    "entity_type": "实体业务类型。",
+    "classification_dimension": "分类维度。",
+    "level": "概念层级。",
+    "project_key": "项目标识。",
+    "sample_status": "样例状态。",
+    "source_file": "来源文件。",
+    "source_sheet": "来源工作表。"
+  },
+  "relationships": {
+    "属于": "概念分类关系，方向为子类指向父类，例如 (岩质滑坡:Hazard)-[:属于]->(滑坡:Hazard)。",
+    "归属于模块": "概念指向 Module。",
+    "具有结构部位": "Hazard 指向 HazardStructure。",
+    "发育于": "Hazard 指向 EarthMaterial。",
+    "受……影响": "Hazard 指向 GeoEnvironment。",
+    "受……控制": "Hazard 指向 EarthMaterial。",
+    "可能诱发": "InfluenceFactor 指向 Hazard。",
+    "可能导致": "Mechanism 指向 Hazard。",
+    "适用于": "MitigationMeasure 指向 Hazard、GeoEnvironment 或 HazardStructure。",
+    "用于查明": "SurveyTestMethod 指向 HazardStructure。",
+    "评价": "Assessment 指向 Hazard。",
+    "对应防御建议": "WeatherRiskWarning 指向 MitigationMeasure。",
+    "由……启动": "DefenseResponse 指向 WeatherRiskWarning。",
+    "由……组成": "Hazard 指向 EarthMaterial。"
+  },
+  "query_rules": [
+    "这是概念图谱，不得虚构 Entity、Event、Location、Time、Observation 等标签。",
+    "不得虚构 OCCURRED_IN、HAS_OCCURRENCE_TIME、HAS_DISASTER_TYPE 等关系。",
+    "查询灾害分类时使用 Hazard 标签和 属于 关系；属于 的方向是子类到父类。",
+    "查询明确概念名称时优先使用 name = 精确值；表达模糊时才使用 CONTAINS。",
+    "中文关系类型统一使用反引号包裹。",
+    "如果问题要求具体事件、地点、时间或监测值，当前图谱无法回答，不得编造对应 Schema。"
+  ]
+}

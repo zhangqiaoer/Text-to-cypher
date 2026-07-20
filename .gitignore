@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+
+# Virtual env
+.venv/
+venv/
+env/
+
+# Environment
+.env
+.env.*
+
+# Logs
+*.log
+logs/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+
+# Python cache
+.pytest_cache/
+.mypy_cache/
+
+# Model files
+*.bin
+*.pt
+*.pth
+*.safetensors
+
+# Embedding cache
+cache/
+data/cache/
+
+# Node
+node_modules/
+dist/
+
+# Docker
+*.pid
+
+# Neo4j data
+neo4j/dataii/

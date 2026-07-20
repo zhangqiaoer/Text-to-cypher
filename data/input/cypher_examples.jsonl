@@ -1,0 +1,11 @@
+{"question":"滑坡有哪些直接分类？","cypher":"MATCH (child:Hazard)-[:`属于`]->(parent:Hazard) WHERE parent.name = '滑坡' RETURN child.entity_id, child.name, child.definition LIMIT 100"}
+{"question":"滑坡下面有哪些分类，包括多级子类？","cypher":"MATCH (child:Hazard)-[:`属于`*1..]->(parent:Hazard) WHERE parent.name = '滑坡' RETURN DISTINCT child.entity_id, child.name, child.parent_category, child.definition LIMIT 100"}
+{"question":"滑坡有哪些结构部位？","cypher":"MATCH (hazard:Hazard)-[:`具有结构部位`]->(structure:HazardStructure) WHERE hazard.name = '滑坡' RETURN structure.entity_id, structure.name, structure.definition LIMIT 100"}
+{"question":"滑坡受哪些地质环境条件影响？","cypher":"MATCH (hazard:Hazard)-[:`受……影响`]->(environment:GeoEnvironment) WHERE hazard.name = '滑坡' RETURN environment.entity_id, environment.name, environment.definition LIMIT 100"}
+{"question":"滑坡受哪些岩土体条件控制？","cypher":"MATCH (hazard:Hazard)-[:`受……控制`]->(material:EarthMaterial) WHERE hazard.name = '滑坡' RETURN material.entity_id, material.name, material.definition LIMIT 100"}
+{"question":"岩质滑坡发育于什么岩土体？","cypher":"MATCH (hazard:Hazard)-[:`发育于`]->(material:EarthMaterial) WHERE hazard.name = '岩质滑坡' RETURN material.entity_id, material.name, material.definition LIMIT 100"}
+{"question":"哪些防治措施适用于滑坡？","cypher":"MATCH (measure:MitigationMeasure)-[:`适用于`]->(hazard:Hazard) WHERE hazard.name = '滑坡' RETURN measure.entity_id, measure.name, measure.definition LIMIT 100"}
+{"question":"地质灾害有哪些监测方法？","cypher":"MATCH (method:MonitoringMethod) RETURN method.entity_id, method.name, method.classification_dimension, method.definition LIMIT 100"}
+{"question":"地质灾害有哪些预警判据？","cypher":"MATCH (criterion:WarningCriterion) RETURN criterion.entity_id, criterion.name, criterion.classification_dimension, criterion.definition LIMIT 100"}
+{"question":"什么是滑坡？","cypher":"MATCH (hazard:Hazard) WHERE hazard.name = '滑坡' RETURN hazard.entity_id, hazard.name, hazard.definition LIMIT 10"}
+{"question":"地质灾害知识图谱有哪些模块？","cypher":"MATCH (module:Module) RETURN module.name, count { (module)<-[:`归属于模块`]-() } AS concept_count ORDER BY concept_count DESC LIMIT 100"}

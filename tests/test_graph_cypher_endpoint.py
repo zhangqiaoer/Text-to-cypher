@@ -63,6 +63,7 @@ class GraphCypherEndpointTests(unittest.IsolatedAsyncioTestCase):
         for obsolete in ("Entity", "OCCURRED_IN", "HAS_OCCURRENCE_TIME", "HAS_DISASTER_TYPE"):
             self.assertNotIn(obsolete, combined)
         self.assertIn(":Hazard", combined)
+        self.assertNotIn("project_key", combined)
 
     def test_central_prompt_declares_graph_boundaries(self):
         prompt = Config.CYPHER_GENERATION_PROMPT
@@ -70,14 +71,15 @@ class GraphCypherEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("子类 → 父类", prompt)
         self.assertIn("不包含具体历史灾害事件", prompt)
         self.assertIn("禁止 RETURN *", prompt)
-        self.assertIn("__PROJECT_KEY__", prompt)
+        self.assertNotIn("__PROJECT_KEY__", prompt)
+        self.assertIn("已经过业务 Schema 校验和 Neo4j 执行验证", prompt)
         self.assertIn("{entities}", prompt)
         self.assertNotIn("{schema}", prompt)
 
     def test_business_schema_contains_generation_rules(self):
         schema = (ROOT / "data/input/business_schema.md").read_text()
         self.assertIn("地质灾害概念知识图谱业务 Schema", schema)
-        self.assertIn("project_key='__PROJECT_KEY__'", schema)
+        self.assertNotIn("__PROJECT_KEY__", schema)
         self.assertIn("*1..5", schema)
         self.assertIn("非模块查询不得使用", schema)
 

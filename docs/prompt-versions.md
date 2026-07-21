@@ -2,14 +2,23 @@
 
 Prompt 的运行版本由 `.env` 中的 `CYPHER_PROMPT_VERSION` 标识，实际生效内容维护在 `src/config.py` 的 `Config.CYPHER_GENERATION_PROMPT`。修改 Prompt 时必须同步更新版本号和本文档。
 
-## v20260721.4（当前版本）
+## v20260721.5（当前版本）
+
+- 删除 Cypher 生成阶段的 `project_key` 隔离规则；当前服务连接独立的单项目 Neo4j，不再让 LLM 为每条查询生成重复过滤条件。
+- Question-Cypher 样例同步移除硬编码 `project_key`，避免样例与具体项目值绑定。
+- 将历史样例明确描述为已经通过业务 Schema 和 Neo4j 验证的标准查询模式。
+- 删除“样例有问题时先修正”的模糊指令，模型只负责根据当前问题选择相关模式，不承担样例治理职责。
+
+当前完整 Prompt 以 `src/config.py` 中的 `CYPHER_GENERATION_PROMPT` 为准。
+
+## v20260721.4
 
 - 明确精确单节点查询可以省略 `project_key`。
 - 列表、模糊匹配、聚合、关系、多跳路径和模块查询仍必须进行项目隔离。
 - 多跳路径必须过滤全部路径节点。
 - 调整 Question-Cypher 样例，使项目隔离规则与查询结构保持一致，同时保留单点、列表、聚合、关系和多跳结构的多样性。
 
-当前完整 Prompt 以 `src/config.py` 中的 `CYPHER_GENERATION_PROMPT` 为准。
+该版本完整 Prompt保存在 Git 提交 `6141135`。该版本仍根据查询结构有条件地要求生成 `project_key` 过滤。
 
 ## v20260721.3
 

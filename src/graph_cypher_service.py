@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import time
 from collections.abc import Mapping
 from datetime import date, datetime, time as datetime_time
 from pathlib import Path
-from threading import RLock
+from threading import RLock, local
 from typing import Any
 
 from langchain_core.prompts import ChatPromptTemplate
@@ -20,8 +19,14 @@ from langchain_neo4j.chains.graph_qa.cypher import GraphCypherQAChain
 from neo4j.graph import Node, Path as Neo4jPath, Relationship
 
 from src.cypher_logger import CypherGenerationLogger
-from src.embedding_retriever import create_example_retriever, format_examples
-from src.utils import get_env_variable, get_project_root
+from src.config import Config
+from src.embedding_retriever import (
+    create_entity_retriever,
+    create_example_retriever,
+    format_entities,
+    format_examples,
+)
+from src.utils import get_project_root
 
 logger = logging.getLogger(__name__)
 
@@ -43,14 +48,34 @@ def validate_read_only_cypher(query: str) -> None:
 
 
 class ReadOnlyNeo4jGraph(Neo4jGraph):
+    def __init__(self, *args, **kwargs):
+        self._execution_state = local()
+        super().__init__(*args, **kwargs)
+
+    def reset_execution_state(self) -> None:
+        self._execution_state.query = ""
+        self._execution_state.error = None
+
+    def execution_failure(self) -> tuple[str, Exception | None]:
+        return (
+            getattr(self._execution_state, "query", ""),
+            getattr(self._execution_state, "error", None),
+        )
+
     def query(
         self,
         query: str,
         params: dict = {},
         session_params: dict = {},
     ) -> list[dict[str, Any]]:
+        self._execution_state.query = query
+        self._execution_state.error = None
         validate_read_only_cypher(query)
-        return super().query(query, params=params, session_params=session_params)
+        try:
+            return super().query(query, params=params, session_params=session_params)
+        except Exception as exc:
+            self._execution_state.error = exc
+            raise
 
 
 def _json_safe(value: Any) -> Any:
@@ -83,7 +108,7 @@ def _json_safe(value: Any) -> Any:
 
 
 def _load_schema_hints() -> dict[str, Any] | None:
-    raw_path = os.getenv("SCHEMA_HINTS_PATH", "data/input/schema_hints.json")
+    raw_path = Config.SCHEMA_HINTS_PATH
     if not raw_path:
         return None
     path = Path(raw_path).expanduser()
@@ -99,48 +124,61 @@ def _generation_prompt() -> ChatPromptTemplate:
     hints = _load_schema_hints()
     hints_text = json.dumps(hints, ensure_ascii=False, indent=2) if hints else "无"
     hints_text = hints_text.replace("{", "{{").replace("}", "}}")
-    template = """你是地质灾害概念知识图谱的 Cypher 查询生成器。
-当前图谱描述灾害分类、机理、环境、监测方法、防治措施等概念，不包含具体灾害事件、地点、发生时间或监测观测值。
-只使用下方 Schema 中存在的节点标签、关系类型和属性名。
-只生成只读 Cypher，禁止 CREATE、MERGE、DELETE、SET、REMOVE、DROP、CALL。
-Concept 是业务概念的公共标签，查询时优先使用 Hazard、MonitoringMethod 等具体业务标签。
-不得虚构 Entity、Event、Location、Time、Observation 等标签，也不得虚构 Schema 中不存在的关系。
-查询分类时注意 属于 关系方向为子类指向父类。
-中文关系类型统一使用反引号包裹，尤其是包含省略号等标点的关系名。
-对于明确的概念名称优先使用 name = 精确匹配；只有用户表达模糊时才使用 CONTAINS。
-参考示例只能用于理解查询结构；如果示例与实时 Schema 冲突，以实时 Schema 为准。
-查询必须包含 RETURN 和 LIMIT。只输出 Cypher，不要解释或使用 Markdown 代码块。
-
-Schema:
-{schema}
-
-Schema hints:
-""" + hints_text + """
-
-语义检索到的参考示例:
-{examples}
-
-用户问题：{question}
-Cypher："""
+    template = Config.CYPHER_GENERATION_PROMPT.replace(
+        "__SCHEMA_HINTS__", hints_text
+    ).replace(
+        "__BUSINESS_SCHEMA__", _business_schema_text(escape_braces=True)
+    ).replace(
+        "__PROJECT_KEY__", Config.GRAPH_PROJECT_KEY
+    )
     return ChatPromptTemplate.from_template(template)
 
 
-def _required_model_setting(primary: str) -> str:
-    value = os.getenv(primary)
-    if not value:
-        raise EnvironmentError(f"Required environment variable '{primary}' is not set.")
+def _schema_hints_text(escape_braces: bool = False) -> str:
+    hints = _load_schema_hints()
+    value = json.dumps(hints, ensure_ascii=False, indent=2) if hints else "无"
+    return value.replace("{", "{{").replace("}", "}}") if escape_braces else value
+
+
+def _business_schema_text(escape_braces: bool = False) -> str:
+    path = Path(Config.BUSINESS_SCHEMA_PATH).expanduser()
+    if not path.is_absolute():
+        path = get_project_root() / path
+    if not path.exists():
+        raise FileNotFoundError(f"Business schema file not found: {path}")
+    value = path.read_text(encoding="utf-8").replace(
+        "__PROJECT_KEY__", Config.GRAPH_PROJECT_KEY
+    )
+    return value.replace("{", "{{").replace("}", "}}") if escape_braces else value
+
+
+def _extract_cypher(content: Any) -> str:
+    if isinstance(content, list):
+        content = "".join(
+            str(item.get("text", "")) if isinstance(item, dict) else str(item)
+            for item in content
+        )
+    value = str(content).strip()
+    value = re.sub(r"^```(?:cypher)?\s*", "", value, flags=re.IGNORECASE)
+    value = re.sub(r"\s*```$", "", value).strip()
     return value
 
 
 def _make_llm(prefix: str = "OPENAI") -> tuple[ChatOpenAI, str, str]:
     """Build a model from the fixed primary or optional backup .env config."""
-    base_url = _required_model_setting(f"{prefix}_API_BASE")
-    model = _required_model_setting(f"{prefix}_API_NAME")
-    api_key = _required_model_setting(f"{prefix}_API_KEY")
-    thinking_mode = os.getenv(f"{prefix}_THINKING_MODE", "omit").strip().lower()
-    if thinking_mode not in {"omit", "disabled", "enabled"}:
-        raise ValueError(
-            "OPENAI_THINKING_MODE must be omit, disabled, or enabled."
+    if prefix == "OPENAI":
+        base_url, model, api_key, thinking_mode = (
+            Config.LLM_API_BASE,
+            Config.LLM_MODEL,
+            Config.LLM_API_KEY,
+            Config.LLM_THINKING_MODE,
+        )
+    else:
+        base_url, model, api_key, thinking_mode = (
+            Config.BACKUP_LLM_API_BASE,
+            Config.BACKUP_LLM_MODEL,
+            Config.BACKUP_LLM_API_KEY,
+            Config.BACKUP_LLM_THINKING_MODE,
         )
     kwargs: dict[str, Any] = {}
     if thinking_mode != "omit":
@@ -161,35 +199,31 @@ def _make_llm(prefix: str = "OPENAI") -> tuple[ChatOpenAI, str, str]:
 
 class GraphCypherService:
     def __init__(self) -> None:
+        Config.validate()
         self.graph = ReadOnlyNeo4jGraph(
-            url=get_env_variable("DB_URL"),
-            username=get_env_variable("DB_USER", default="neo4j"),
-            password=get_env_variable("DB_PASSWORD"),
-            database=get_env_variable("DB_NAME", default="neo4j"),
-            timeout=float(os.getenv("NEO4J_QUERY_TIMEOUT_SECONDS", "10")),
+            url=Config.DB_URL,
+            username=Config.DB_USER,
+            password=Config.DB_PASSWORD,
+            database=Config.DB_NAME,
+            timeout=Config.NEO4J_QUERY_TIMEOUT_SECONDS,
             sanitize=True,
             refresh_schema=True,
-            enhanced_schema=False,
+            enhanced_schema=Config.NEO4J_ENHANCED_SCHEMA,
         )
-        primary_llm, self.model_name, self.thinking_mode = _make_llm()
+        self.primary_llm, self.model_name, self.thinking_mode = _make_llm()
         self.retriever = create_example_retriever()
+        self.entity_retriever = create_entity_retriever()
         self.cypher_logger = CypherGenerationLogger()
-        self.chain = self._build_chain(primary_llm)
+        self.chain = self._build_chain(self.primary_llm)
         self.backup_chain = None
+        self.backup_llm = None
         self.backup_model_name = None
         self.backup_thinking_mode = None
-        if all(
-            os.getenv(name)
-            for name in (
-                "BACKUP_OPENAI_API_NAME",
-                "BACKUP_OPENAI_API_KEY",
-                "BACKUP_OPENAI_API_BASE",
-            )
-        ):
-            backup_llm, self.backup_model_name, self.backup_thinking_mode = _make_llm(
+        if Config.has_backup_llm():
+            self.backup_llm, self.backup_model_name, self.backup_thinking_mode = _make_llm(
                 "BACKUP_OPENAI"
             )
-            self.backup_chain = self._build_chain(backup_llm)
+            self.backup_chain = self._build_chain(self.backup_llm)
 
     def _build_chain(self, llm: ChatOpenAI) -> GraphCypherQAChain:
         return GraphCypherQAChain.from_llm(
@@ -197,21 +231,96 @@ class GraphCypherService:
             graph=self.graph,
             cypher_prompt=_generation_prompt(),
             validate_cypher=True,
-            top_k=max(1, int(os.getenv("NEO4J_RESULT_LIMIT", "100"))),
+            top_k=Config.NEO4J_RESULT_LIMIT,
             return_direct=True,
             return_intermediate_steps=True,
             allow_dangerous_requests=True,
         )
 
+    def _correct_and_execute(
+        self,
+        *,
+        llm: ChatOpenAI,
+        question: str,
+        failed_cypher: str,
+        error: Exception,
+        examples_text: str,
+        entities_text: str,
+        request_id: str,
+    ) -> tuple[str, list[dict[str, Any]]]:
+        logger.warning(
+            "首次 Cypher 执行失败 [%s]: cypher=%s error=%s",
+            request_id,
+            failed_cypher,
+            error,
+        )
+        prompt = Config.CYPHER_CORRECTION_PROMPT.format(
+            question=question,
+            failed_cypher=failed_cypher,
+            error_message=str(error),
+            examples=examples_text,
+            entities=entities_text,
+        ).replace(
+            "__SCHEMA_HINTS__", _schema_hints_text()
+        ).replace(
+            "__BUSINESS_SCHEMA__", _business_schema_text()
+        ).replace(
+            "__PROJECT_KEY__", Config.GRAPH_PROJECT_KEY
+        )
+        response = llm.invoke(prompt)
+        corrected_cypher = _extract_cypher(response.content)
+        if not corrected_cypher or corrected_cypher == failed_cypher.strip():
+            raise RuntimeError("纠错模型未生成新的有效 Cypher") from error
+        validate_read_only_cypher(corrected_cypher)
+        logger.info("二次生成 Cypher [%s]: %s", request_id, corrected_cypher)
+        records = self.graph.query(corrected_cypher)
+        return corrected_cypher, records
+
+    def _invoke_chain_with_query_retry(
+        self,
+        *,
+        chain: GraphCypherQAChain,
+        llm: ChatOpenAI,
+        chain_input: dict[str, str],
+        question: str,
+        examples_text: str,
+        entities_text: str,
+        request_id: str,
+    ) -> tuple[str, list[dict[str, Any]], bool, str | None, str | None]:
+        self.graph.reset_execution_state()
+        try:
+            result = chain.invoke(chain_input)
+            steps = result.get("intermediate_steps", [])
+            cypher = steps[0].get("query", "") if steps else ""
+            return cypher, result.get("result", []), False, None, None
+        except Exception:
+            failed_cypher, query_error = self.graph.execution_failure()
+            if not failed_cypher or query_error is None:
+                raise
+            corrected_cypher, records = self._correct_and_execute(
+                llm=llm,
+                question=question,
+                failed_cypher=failed_cypher,
+                error=query_error,
+                examples_text=examples_text,
+                entities_text=entities_text,
+                request_id=request_id,
+            )
+            return corrected_cypher, records, True, failed_cypher, str(query_error)
+
     def ask(self, question: str, request_id: str) -> dict[str, Any]:
         started = time.perf_counter()
         retrieval_started = time.perf_counter()
         examples = []
+        entities = []
         cypher = ""
         model_used = self.model_name
         thinking_mode_used = self.thinking_mode
         fallback_used = False
         primary_error = None
+        retry_used = False
+        initial_cypher = None
+        initial_query_error = None
         logger.info("用户问题 [%s]: %s", request_id, question)
         try:
             try:
@@ -222,17 +331,51 @@ class GraphCypherService:
                     exc_info=True,
                 )
                 examples = []
+            try:
+                entities = self.entity_retriever.retrieve(question)
+            except Exception as retrieval_error:
+                logger.warning(
+                    "实体词典检索失败 [%s]: %s",
+                    request_id,
+                    retrieval_error,
+                    exc_info=True,
+                )
+                entities = []
             logger.info(
                 "相似问答对 [%s]: %s（耗时 %.2f ms）",
                 request_id,
                 [item.public_dict() for item in examples],
                 (time.perf_counter() - retrieval_started) * 1000,
             )
-            chain_input = {"query": question, "examples": format_examples(examples)}
+            logger.info(
+                "实体候选 [%s]: %s", request_id,
+                [item.public_dict() for item in entities],
+            )
+            examples_text = format_examples(examples)
+            entities_text = format_entities(entities)
+            chain_input = {
+                "query": question,
+                "examples": examples_text,
+                "entities": entities_text,
+            }
             generation_started = time.perf_counter()
             try:
-                result = self.chain.invoke(chain_input)
+                cypher, raw_records, retry_used, initial_cypher, initial_query_error = (
+                    self._invoke_chain_with_query_retry(
+                        chain=self.chain,
+                        llm=self.primary_llm,
+                        chain_input=chain_input,
+                        question=question,
+                        examples_text=examples_text,
+                        entities_text=entities_text,
+                        request_id=request_id,
+                    )
+                )
             except Exception as exc:
+                failed_query, failed_query_error = self.graph.execution_failure()
+                if failed_query and failed_query_error is not None:
+                    # A database error has already consumed its single correction attempt.
+                    raise
                 if not self.backup_chain:
                     raise
                 primary_error = f"{type(exc).__name__}: {exc}"
@@ -243,10 +386,18 @@ class GraphCypherService:
                 fallback_used = True
                 model_used = self.backup_model_name or "backup"
                 thinking_mode_used = self.backup_thinking_mode or "omit"
-                result = self.backup_chain.invoke(chain_input)
-            steps = result.get("intermediate_steps", [])
-            cypher = steps[0].get("query", "") if steps else ""
-            records = _json_safe(result.get("result", []))
+                cypher, raw_records, retry_used, initial_cypher, initial_query_error = (
+                    self._invoke_chain_with_query_retry(
+                        chain=self.backup_chain,
+                        llm=self.backup_llm,
+                        chain_input=chain_input,
+                        question=question,
+                        examples_text=examples_text,
+                        entities_text=entities_text,
+                        request_id=request_id,
+                    )
+                )
+            records = _json_safe(raw_records)
             elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
             logger.info("生成 Cypher [%s]: %s", request_id, cypher)
             logger.info(
@@ -263,6 +414,10 @@ class GraphCypherService:
                 "thinking_mode": thinking_mode_used,
                 "fallback_used": fallback_used,
                 "retrieved_examples": [item.public_dict() for item in examples],
+                "retrieved_entities": [item.public_dict() for item in entities],
+                "retry_used": retry_used,
+                "initial_cypher": initial_cypher,
+                "initial_query_error": initial_query_error,
                 "cypher": cypher,
                 "records": records,
                 "duration_ms": elapsed_ms,
@@ -278,6 +433,7 @@ class GraphCypherService:
 
     def close(self) -> None:
         self.retriever.close()
+        self.entity_retriever.close()
         self.graph.close()
 
     def structured_schema(self) -> dict[str, Any]:
@@ -291,8 +447,12 @@ class GraphCypherService:
             "model": self.model_name,
             "thinking_mode": self.thinking_mode,
             "backup_model": self.backup_model_name,
+            "prompt_version": Config.CYPHER_PROMPT_VERSION,
+            "schema_source": "business_schema+neo4j_validation",
+            "project_key": Config.GRAPH_PROJECT_KEY,
             "retriever_backend": self.retriever.backend,
             "example_count": self.retriever.count(),
+            "entity_count": self.entity_retriever.count(),
         }
 
 

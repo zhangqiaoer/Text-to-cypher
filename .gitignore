@@ -49,6 +49,11 @@ neo4j/dataii/
 
 # ChromaDB
 chromadb_data/
+
+# Local/private retrieval source data
+data/input/entity_dict.jsonl
+data/input/questions_extracted.jsonl
+
 log/
 logs/
 *.log

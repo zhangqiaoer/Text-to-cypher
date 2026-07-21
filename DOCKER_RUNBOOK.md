@@ -70,6 +70,16 @@ docker compose up -d --force-recreate --wait
 docker compose ps
 ```
 
+服务器地址为 `172.16.40.32` 时，Compose 默认把 API 发布到所有网卡的
+`8000` 端口，其他机器通过以下地址调用：
+
+```text
+http://172.16.40.32:8000
+```
+
+`restart: unless-stopped` 会在进程异常退出或 Docker 服务/机器重启后自动恢复容器；
+如果管理员手动执行 `docker compose stop`，则保持停止状态。
+
 ## 2.1 独立同步样例到 ChromaDB
 
 样例文件为 `data/input/cypher_examples.jsonl`，每行一个 JSON 对象：
@@ -82,7 +92,15 @@ docker compose ps
 
 ```bash
 docker compose run --rm --no-deps app \
-  python scripts/seed_chromadb.py --sync
+  python scripts/seed_chromadb.py --target all --sync
+```
+
+该命令会同步两个独立集合：Question–Cypher 样例集合，以及
+`entity_dict.jsonl` 的实体词典集合。只更新实体词典时可执行：
+
+```bash
+docker compose run --rm --no-deps app \
+  python scripts/seed_chromadb.py --target entities --sync
 ```
 
 确认输出的 `collection` 数量正确后，在 `.env` 中使用：

@@ -2,10 +2,11 @@
 
 import csv
 import logging
-import os
 from datetime import datetime
 from pathlib import Path
 from threading import RLock
+
+from src.config import Config
 
 
 logger = logging.getLogger(__name__)
@@ -13,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 class CypherGenerationLogger:
     def __init__(self, log_dir: str | None = None, max_rows: int = 1000):
-        base_dir = Path(os.getenv("LOG_DIR", "log"))
+        base_dir = Path(Config.LOG_DIR)
         self.log_dir = Path(log_dir) if log_dir else base_dir / "cypher_generation"
         self.max_rows = max_rows
         self.current_file: Path | None = None

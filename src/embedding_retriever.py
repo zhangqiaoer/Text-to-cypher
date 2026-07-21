@@ -5,23 +5,14 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from threading import RLock
 from typing import Protocol
 
-from src.utils import get_env_variable, get_project_root
-
-
-def _parse_bool(value: str, default: bool = False) -> bool:
-    normalized = value.strip().lower()
-    if normalized in {"1", "true", "yes", "on"}:
-        return True
-    if normalized in {"0", "false", "no", "off"}:
-        return False
-    return default
+from src.config import Config
+from src.utils import get_project_root
 
 
 def _resolve_path(raw_path: str) -> Path:
@@ -62,6 +53,30 @@ class RetrievedExample:
         }
 
 
+@dataclass(frozen=True)
+class RetrievedEntity:
+    text: str
+    canonical_name: str
+    entity_id: str
+    label: str
+    entity_type: str
+    definition: str
+    is_alias: bool
+    score: float
+
+    def public_dict(self) -> dict:
+        return {
+            "text": self.text,
+            "canonical_name": self.canonical_name,
+            "entity_id": self.entity_id,
+            "label": self.label,
+            "entity_type": self.entity_type,
+            "definition": self.definition,
+            "is_alias": self.is_alias,
+            "score": round(self.score, 6),
+        }
+
+
 class ExampleRetriever(Protocol):
     backend: str
 
@@ -70,13 +85,23 @@ class ExampleRetriever(Protocol):
     def close(self) -> None: ...
 
 
+class EntityRetriever(Protocol):
+    backend: str
+
+    def retrieve(self, question: str) -> list[RetrievedEntity]: ...
+    def count(self) -> int: ...
+    def close(self) -> None: ...
+
+
 class EmbeddingClient:
     def __init__(self) -> None:
-        self.base_url = get_env_variable("EMBED_BASE_URL").rstrip("/")
-        self.api_key = get_env_variable("EMBED_API_KEY", default="empty")
-        self.model = get_env_variable("EMBED_MODEL_NAME", default="bge-m3")
-        self.expected_dimension = int(os.getenv("EMBEDDING_DIM", "1024"))
-        self.timeout = float(os.getenv("EMBED_TIMEOUT_SECONDS", "15"))
+        if not Config.EMBEDDING_API_BASE:
+            raise EnvironmentError("EMBED_BASE_URL is required")
+        self.base_url = Config.EMBEDDING_API_BASE.rstrip("/")
+        self.api_key = Config.EMBEDDING_API_KEY
+        self.model = Config.EMBEDDING_MODEL
+        self.expected_dimension = Config.EMBEDDING_DIMENSION
+        self.timeout = Config.EMBEDDING_TIMEOUT_SECONDS
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
@@ -114,11 +139,9 @@ def _cosine_similarity(left: list[float], right: list[float]) -> float:
 
 class _RetrieverSettings:
     def __init__(self) -> None:
-        self.top_k = max(0, int(os.getenv("EMBED_RETRIEVAL_TOP_K", "3")))
-        self.min_score = float(os.getenv("EMBED_RETRIEVAL_MIN_SCORE", "0.35"))
-        self.examples_path = _resolve_path(
-            os.getenv("CYPHER_EXAMPLES_PATH", "data/input/cypher_examples.jsonl")
-        )
+        self.top_k = Config.RETRIEVAL_TOP_K
+        self.min_score = Config.RETRIEVAL_MIN_SCORE
+        self.examples_path = _resolve_path(Config.CYPHER_EXAMPLES_PATH)
 
 
 class MemoryExampleRetriever:
@@ -185,16 +208,14 @@ class ChromaExampleRetriever:
 
         self.settings = _RetrieverSettings()
         self.embedding = EmbeddingClient()
-        self.persist_path = _resolve_path(
-            os.getenv("CHROMADB_PATH", "chromadb_data")
-        )
+        self.persist_path = _resolve_path(Config.CHROMADB_PATH)
         self.persist_path.mkdir(parents=True, exist_ok=True)
         self.client = chromadb.PersistentClient(path=str(self.persist_path))
         self.collection = self.client.get_or_create_collection(
-            name=os.getenv("CHROMADB_COLLECTION", "cypher_examples"),
+            name=Config.CHROMADB_COLLECTION,
             metadata={"hnsw:space": "cosine"},
         )
-        if _parse_bool(os.getenv("CHROMADB_SEED_ON_START", "false"), False):
+        if Config.CHROMADB_SEED_ON_START:
             self._seed_examples()
 
     def _seed_examples(self) -> None:
@@ -244,12 +265,135 @@ class ChromaExampleRetriever:
         self.client = None
 
 
+def _load_entities(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    entities = []
+    with path.open(encoding="utf-8") as file:
+        for raw_line in file:
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            item = json.loads(line)
+            if item.get("text") and item.get("canonical_name"):
+                entities.append(item)
+    return entities
+
+
+def _entity_from_metadata(metadata: dict, score: float) -> RetrievedEntity:
+    return RetrievedEntity(
+        text=str(metadata.get("text", "")),
+        canonical_name=str(metadata.get("canonical_name", "")),
+        entity_id=str(metadata.get("entity_id", "")),
+        label=str(metadata.get("label", "")),
+        entity_type=str(metadata.get("entity_type", "")),
+        definition=str(metadata.get("definition", "")),
+        is_alias=bool(metadata.get("is_alias", False)),
+        score=score,
+    )
+
+
+class ChromaEntityRetriever:
+    backend = "chroma"
+
+    def __init__(self) -> None:
+        import chromadb
+
+        self.embedding = EmbeddingClient()
+        self.persist_path = _resolve_path(Config.CHROMADB_PATH)
+        self.client = chromadb.PersistentClient(path=str(self.persist_path))
+        self.collection = self.client.get_or_create_collection(
+            name=Config.CHROMADB_ENTITY_COLLECTION,
+            metadata={"hnsw:space": "cosine"},
+        )
+
+    def retrieve(self, question: str) -> list[RetrievedEntity]:
+        count = self.collection.count()
+        if Config.ENTITY_RETRIEVAL_TOP_K == 0 or count == 0:
+            return []
+        result = self.collection.query(
+            query_embeddings=[self.embedding.embed([question])[0]],
+            n_results=min(Config.ENTITY_RETRIEVAL_TOP_K, count),
+            include=["metadatas", "distances"],
+        )
+        metadatas = (result.get("metadatas") or [[]])[0]
+        distances = (result.get("distances") or [[]])[0]
+        return [
+            _entity_from_metadata(metadata, 1.0 - float(distance))
+            for metadata, distance in zip(metadatas, distances)
+            if metadata
+        ]
+
+    def count(self) -> int:
+        return self.collection.count()
+
+    def close(self) -> None:
+        self.collection = None
+        self.client = None
+
+
+class MemoryEntityRetriever:
+    """Test-only entity index loaded lazily from JSONL."""
+
+    backend = "memory"
+
+    def __init__(self) -> None:
+        self.embedding = EmbeddingClient()
+        self.path = _resolve_path(Config.ENTITY_DICT_PATH)
+        self._entities: list[dict] | None = None
+        self._vectors: list[list[float]] | None = None
+        self._lock = RLock()
+
+    def _ensure_index(self) -> None:
+        if self._entities is not None:
+            return
+        with self._lock:
+            if self._entities is not None:
+                return
+            self._entities = _load_entities(self.path)
+            self._vectors = self.embedding.embed(
+                [str(item["text"]) for item in self._entities]
+            ) if self._entities else []
+
+    def retrieve(self, question: str) -> list[RetrievedEntity]:
+        self._ensure_index()
+        if not self._entities or not self._vectors:
+            return []
+        query_vector = self.embedding.embed([question])[0]
+        ranked = sorted(
+            (
+                _entity_from_metadata(
+                    item, _cosine_similarity(query_vector, vector)
+                )
+                for item, vector in zip(self._entities, self._vectors)
+            ),
+            key=lambda item: item.score,
+            reverse=True,
+        )
+        return ranked[: Config.ENTITY_RETRIEVAL_TOP_K]
+
+    def count(self) -> int:
+        self._ensure_index()
+        return len(self._entities or [])
+
+    def close(self) -> None:
+        pass
+
+
 def create_example_retriever() -> ExampleRetriever:
-    backend = os.getenv("RETRIEVER_BACKEND", "chroma").strip().lower()
+    backend = Config.RETRIEVER_BACKEND
     if backend == "chroma":
         return ChromaExampleRetriever()
     if backend == "memory":
         return MemoryExampleRetriever()
+    raise ValueError("RETRIEVER_BACKEND must be 'chroma' or 'memory'.")
+
+
+def create_entity_retriever() -> EntityRetriever:
+    if Config.RETRIEVER_BACKEND == "chroma":
+        return ChromaEntityRetriever()
+    if Config.RETRIEVER_BACKEND == "memory":
+        return MemoryEntityRetriever()
     raise ValueError("RETRIEVER_BACKEND must be 'chroma' or 'memory'.")
 
 
@@ -258,4 +402,18 @@ def format_examples(examples: list[RetrievedExample]) -> str:
         return "无"
     return "\n\n".join(
         f"用户问题：{item.question}\nCypher：{item.cypher}" for item in examples
+    )
+
+
+def format_entities(entities: list[RetrievedEntity]) -> str:
+    if not entities:
+        return "无"
+    return "\n".join(
+        (
+            f"- text={item.text}; canonical_name={item.canonical_name}; "
+            f"entity_id={item.entity_id}; label={item.label}; "
+            f"entity_type={item.entity_type}; score={item.score:.6f}; "
+            f"definition={item.definition}"
+        )
+        for item in entities
     )

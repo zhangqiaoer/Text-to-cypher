@@ -1,11 +1,12 @@
 """Logging setup aligned with text-to-sql-building."""
 
 import logging
-import os
 from datetime import datetime, timedelta, timezone
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from threading import RLock
+
+from src.config import Config
 
 
 SHANGHAI_TZ = timezone(timedelta(hours=8))
@@ -26,7 +27,7 @@ def setup_logging(log_filename: str = "text_to_cypher.log", console: bool = True
     with _LOCK:
         if _CONFIGURED:
             return
-        log_dir = Path(os.getenv("LOG_DIR", "log"))
+        log_dir = Path(Config.LOG_DIR)
         log_dir.mkdir(parents=True, exist_ok=True)
         formatter = ShanghaiFormatter(
             "%(asctime)s [%(name)s] %(levelname)s: %(message)s"
@@ -36,7 +37,7 @@ def setup_logging(log_filename: str = "text_to_cypher.log", console: bool = True
         file_handler = TimedRotatingFileHandler(
             filename=log_dir / log_filename,
             when="midnight",
-            backupCount=int(os.getenv("LOG_BACKUP_DAYS", "7")),
+            backupCount=Config.LOG_BACKUP_DAYS,
             encoding="utf-8",
         )
         file_handler.setFormatter(formatter)

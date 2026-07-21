@@ -66,10 +66,11 @@ class GraphCypherEndpointTests(unittest.IsolatedAsyncioTestCase):
 
     def test_central_prompt_declares_graph_boundaries(self):
         prompt = Config.CYPHER_GENERATION_PROMPT
-        self.assertIn("业务 Schema 优先", prompt)
-        self.assertIn("属于 的方向是子类指向父类", prompt)
-        self.assertIn("不包含具体灾害事件", prompt)
+        self.assertIn("Schema 优先原则", prompt)
+        self.assertIn("子类 → 父类", prompt)
+        self.assertIn("不包含具体历史灾害事件", prompt)
         self.assertIn("禁止 RETURN *", prompt)
+        self.assertIn("__PROJECT_KEY__", prompt)
         self.assertIn("{entities}", prompt)
         self.assertNotIn("{schema}", prompt)
 

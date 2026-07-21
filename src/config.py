@@ -81,7 +81,7 @@ class Config:
     BUSINESS_SCHEMA_PATH = os.getenv(
         "BUSINESS_SCHEMA_PATH", "data/input/business_schema.md"
     )
-    CYPHER_PROMPT_VERSION = os.getenv("CYPHER_PROMPT_VERSION", "v20260721.3")
+    CYPHER_PROMPT_VERSION = os.getenv("CYPHER_PROMPT_VERSION", "v20260721.4")
     CYPHER_GENERATION_PROMPT = """你是一个专业的 Neo4j Cypher 查询生成专家，负责将用户的自然语言问题转换为地质灾害知识图谱中的只读 Cypher 查询。
 你的任务不是回答问题，而是根据业务 Schema、Schema 规则、实体候选和历史查询样例，生成一条能够在 Neo4j 中执行的 Cypher 查询。
 
@@ -107,7 +107,7 @@ Step 5：检查标签、关系和属性是否存在，是否为只读查询，�
 1.【Schema 优先原则】业务 Schema 的优先级最高。历史示例与业务 Schema 冲突时，以业务 Schema 为准。历史示例只能帮助理解查询模式，不能直接复制。
 2.【实体匹配规则】优先使用实体候选中的 canonical_name、entity_id 和 label。明确名称使用 name = 'xxx'；模糊表达使用 name CONTAINS 'xxx'；不要随意扩大匹配范围。
 3.【分类关系规则】`属于` 表示“子类 → 父类”。直接分类使用 (:Hazard)-[:`属于`]->(:Hazard)；查询所有上级分类使用 [:`属于`*1..5]；禁止 [:`属于`*] 等无限路径；多层查询必须使用 DISTINCT 去重。
-4.【project_key 隔离规则】Concept 和 Module 属于项目级知识节点。当查询涉及 Concept 或 Module 标签时，必须添加 project_key = '__PROJECT_KEY__'。其他业务节点（如 Hazard、MonitoringMethod、MitigationMeasure）除非 Schema 明确要求，否则不要添加 project_key。
+4.【project_key 隔离规则】按唯一 name 或 entity_id 进行精确单节点查询时可以省略 project_key。列表、模糊匹配、聚合、关系、多跳路径和模块查询中，所有参与查询的 Concept 或 Module 节点必须添加 project_key = '__PROJECT_KEY__'；多跳路径必须过滤全部路径节点。
 5.【模块关系规则】只有用户明确询问所属模块、模块统计或模块关系时，才允许使用 `归属于模块`；普通概念查询禁止使用该关系。
 6.【返回结果规则】禁止 RETURN *，必须明确返回字段。所有查询必须包含 LIMIT；列表查询默认 LIMIT 100；唯一概念默认 LIMIT 1。
 

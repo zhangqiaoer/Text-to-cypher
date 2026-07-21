@@ -72,7 +72,7 @@
 
 ## 强制生成规则
 
-1. 所有参与业务查询的 Concept 或 Module 节点必须过滤 `project_key='__PROJECT_KEY__'`。多级路径使用 `all(node IN nodes(path) WHERE node.project_key='__PROJECT_KEY__')` 过滤路径节点。
+1. 按唯一 `name` 或 `entity_id` 进行精确单节点查询时可以省略 `project_key`。列表、模糊匹配、聚合、关系、多跳路径和模块查询中，所有参与查询的 Concept 或 Module 节点必须过滤 `project_key='__PROJECT_KEY__'`；多级路径使用 `all(node IN nodes(path) WHERE node.project_key='__PROJECT_KEY__')` 过滤全部路径节点。
 2. 所有中文关系类型统一使用反引号，例如 `[:`属于`]`、`[:`受……影响`]`。
 3. 直接分类使用单跳 `[:`属于`]`；全部上位或下位分类使用有界路径 `[:`属于`*1..5]` 并用 `DISTINCT` 去重；禁止无上界的 `*1..`。
 4. 非模块查询不得使用 `归属于模块` 代替业务知识关系。

@@ -2,7 +2,16 @@
 
 Prompt 的运行版本由 `.env` 中的 `CYPHER_PROMPT_VERSION` 标识，实际生效内容维护在 `src/config.py` 的 `Config.CYPHER_GENERATION_PROMPT`。修改 Prompt 时必须同步更新版本号和本文档。
 
-## v20260721.3（当前版本）
+## v20260721.4（当前版本）
+
+- 明确精确单节点查询可以省略 `project_key`。
+- 列表、模糊匹配、聚合、关系、多跳路径和模块查询仍必须进行项目隔离。
+- 多跳路径必须过滤全部路径节点。
+- 调整 Question-Cypher 样例，使项目隔离规则与查询结构保持一致，同时保留单点、列表、聚合、关系和多跳结构的多样性。
+
+当前完整 Prompt 以 `src/config.py` 中的 `CYPHER_GENERATION_PROMPT` 为准。
+
+## v20260721.3
 
 - 将规则拆分为绝对规则、内部生成流程、业务查询规则、中文关系规则和输出要求。
 - 明确模型只生成 Cypher，不负责回答用户问题。
@@ -10,7 +19,7 @@ Prompt 的运行版本由 `.env` 中的 `CYPHER_PROMPT_VERSION` 标识，实际�
 - 压缩空行和重复表述，减少无效 Prompt 长度。
 - 保留业务 Schema、Schema hints、Question-Cypher 样例和实体候选四类上下文。
 
-当前完整 Prompt 以 `src/config.py` 中的 `CYPHER_GENERATION_PROMPT` 为准，避免文档副本与线上内容更新不同步。
+该版本完整 Prompt 保存在 Git 提交 `cc5b3b8`。与 v20260721.4 的核心差异是：v20260721.3 对 `Concept` 和 `Module` 的项目隔离表述没有区分精确单节点查询。
 
 ## v20260721.2（历史完整快照）
 
@@ -57,5 +66,5 @@ Cypher：
 1. 格式使用 `vYYYYMMDD.N`，同一天递增末尾序号。
 2. Prompt 内容变化必须升级 `src/config.py`、`.env.example` 和部署环境 `.env` 中的版本号。
 3. 每次变更记录目的、关键规则变化和兼容性影响。
-4. 历史版本至少保留完整 Prompt 快照；当前版本只维护一个代码真源。
+4. 历史版本至少保留完整 Prompt 快照或对应的不可变 Git 提交号；当前版本只维护一个代码真源。
 5. `/ready` 返回的 `prompt_version` 用于确认线上容器实际加载的版本。

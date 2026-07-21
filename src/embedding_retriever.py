@@ -401,7 +401,11 @@ def format_examples(examples: list[RetrievedExample]) -> str:
     if not examples:
         return "无"
     return "\n\n".join(
-        f"用户问题：{item.question}\nCypher：{item.cypher}" for item in examples
+        (
+            f"用户问题：{item.question}\nCypher："
+            f"{item.cypher.replace('__PROJECT_KEY__', Config.GRAPH_PROJECT_KEY)}"
+        )
+        for item in examples
     )
 
 

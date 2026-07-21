@@ -11,7 +11,13 @@ if str(ROOT) not in sys.path:
 
 import src.api_server as api_server
 from src.config import Config
-from src.embedding_retriever import RetrievedEntity, _cosine_similarity, format_entities
+from src.embedding_retriever import (
+    RetrievedEntity,
+    RetrievedExample,
+    _cosine_similarity,
+    format_entities,
+    format_examples,
+)
 from src.graph_cypher_service import (
     GraphCypherService,
     _extract_cypher,
@@ -58,12 +64,14 @@ class GraphCypherEndpointTests(unittest.IsolatedAsyncioTestCase):
     def test_examples_use_current_geohazard_schema(self):
         path = ROOT / "data/input/cypher_examples.jsonl"
         examples = [json.loads(line) for line in path.read_text().splitlines() if line]
-        self.assertGreaterEqual(len(examples), 10)
+        self.assertGreaterEqual(len(examples), 70)
         combined = "\n".join(item["cypher"] for item in examples)
         for obsolete in ("Entity", "OCCURRED_IN", "HAS_OCCURRENCE_TIME", "HAS_DISASTER_TYPE"):
             self.assertNotIn(obsolete, combined)
         self.assertIn(":Hazard", combined)
-        self.assertNotIn("project_key", combined)
+        self.assertIn("project_key", combined)
+        self.assertIn("__PROJECT_KEY__", combined)
+        self.assertNotIn("geohazard_kg_demo_v01", combined)
 
     def test_central_prompt_declares_graph_boundaries(self):
         prompt = Config.CYPHER_GENERATION_PROMPT
@@ -71,7 +79,7 @@ class GraphCypherEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("子类 → 父类", prompt)
         self.assertIn("不包含具体历史灾害事件", prompt)
         self.assertIn("禁止 RETURN *", prompt)
-        self.assertNotIn("__PROJECT_KEY__", prompt)
+        self.assertIn("__PROJECT_KEY__", prompt)
         self.assertIn("已经过业务 Schema 校验和 Neo4j 执行验证", prompt)
         self.assertIn("{entities}", prompt)
         self.assertNotIn("{schema}", prompt)
@@ -79,7 +87,7 @@ class GraphCypherEndpointTests(unittest.IsolatedAsyncioTestCase):
     def test_business_schema_contains_generation_rules(self):
         schema = (ROOT / "data/input/business_schema.md").read_text()
         self.assertIn("地质灾害概念知识图谱业务 Schema", schema)
-        self.assertNotIn("__PROJECT_KEY__", schema)
+        self.assertIn("project_key='__PROJECT_KEY__'", schema)
         self.assertIn("*1..5", schema)
         self.assertIn("非模块查询不得使用", schema)
 
@@ -98,6 +106,19 @@ class GraphCypherEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("canonical_name=滑坡", formatted)
         self.assertIn("entity_id=灾害-003", formatted)
         self.assertIn("label=Hazard", formatted)
+
+    def test_example_project_key_placeholder_is_rendered(self):
+        example = RetrievedExample(
+            question="什么是滑坡？",
+            cypher=(
+                "MATCH (h:Hazard) WHERE h.project_key = '__PROJECT_KEY__' "
+                "RETURN h.name LIMIT 1"
+            ),
+            score=0.9,
+        )
+        formatted = format_examples([example])
+        self.assertIn(Config.GRAPH_PROJECT_KEY, formatted)
+        self.assertNotIn("__PROJECT_KEY__", formatted)
 
     def test_extract_cypher_removes_markdown_fence(self):
         self.assertEqual(

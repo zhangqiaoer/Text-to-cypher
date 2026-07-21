@@ -2,14 +2,22 @@
 
 Prompt 的运行版本由 `.env` 中的 `CYPHER_PROMPT_VERSION` 标识，实际生效内容维护在 `src/config.py` 的 `Config.CYPHER_GENERATION_PROMPT`。修改 Prompt 时必须同步更新版本号和本文档。
 
-## v20260721.5（当前版本）
+## v20260721.6（当前版本）
+
+- 恢复项目隔离，但改为“每条查询过滤一个核心锚点节点”，避免在每个节点上重复 `project_key` 条件。
+- Question-Cypher 文件使用 `__PROJECT_KEY__` 模板，不再硬编码具体项目值；样例检索后由服务根据 `GRAPH_PROJECT_KEY` 动态替换。
+- 从 `Geo.docx` 的历史高频问法中筛选当前概念图谱能够回答的问题，扩展风险区划、监测分类、滑坡征兆、防御响应、排水措施、调查方法、降雨因素和孔隙水压力等样例。
+
+当前完整 Prompt 以 `src/config.py` 中的 `CYPHER_GENERATION_PROMPT` 为准。
+
+## v20260721.5
 
 - 删除 Cypher 生成阶段的 `project_key` 隔离规则；当前服务连接独立的单项目 Neo4j，不再让 LLM 为每条查询生成重复过滤条件。
 - Question-Cypher 样例同步移除硬编码 `project_key`，避免样例与具体项目值绑定。
 - 将历史样例明确描述为已经通过业务 Schema 和 Neo4j 验证的标准查询模式。
 - 删除“样例有问题时先修正”的模糊指令，模型只负责根据当前问题选择相关模式，不承担样例治理职责。
 
-当前完整 Prompt 以 `src/config.py` 中的 `CYPHER_GENERATION_PROMPT` 为准。
+该版本完整 Prompt 保存在 Git 提交 `7564e06`。该版本删除了生成阶段的 `project_key` 规则。
 
 ## v20260721.4
 
